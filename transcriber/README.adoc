@@ -148,6 +148,10 @@ The output file is first written immediately after speech recognition with
 file. If diarization fails or is interrupted, the timestamped transcription
 checkpoint remains available instead of being lost.
 
+Raw speech recognition is also saved next to the transcript, for example as
+`transcript.raw.json`. To repeat only speaker identification, run the same command
+again with `--diarize-only`.
+
 == Examples
 
 === Basic Usage

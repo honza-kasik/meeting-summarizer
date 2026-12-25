@@ -21,9 +21,10 @@ from datetime import datetime
 # =========================
 
 # Script paths
-TRANSCRIBER_SCRIPT = Path("transcriber/transcribe.py")
-ANALYZER_SCRIPT = Path("analyzer/analyze_meeting_topics.py")
-ARTICLE_GENERATOR_SCRIPT = Path("article-generator/generate_meeting_article.py")
+REPO_ROOT = Path(__file__).resolve().parent
+TRANSCRIBER_SCRIPT = REPO_ROOT / "transcriber/transcribe.py"
+ANALYZER_SCRIPT = REPO_ROOT / "analyzer/analyze_meeting_topics.py"
+ARTICLE_GENERATOR_SCRIPT = REPO_ROOT / "article-generator/generate_meeting_article.py"
 
 # Default output directory
 DEFAULT_OUTPUT_DIR = Path("output")
@@ -43,10 +44,11 @@ def build_transcription_command(
     backend="faster-whisper",
     diarization_device="cpu",
     mps_fallback="cpu",
+    diarize_only=False,
 ):
     """Build the transcriber subprocess command."""
 
-    return [
+    command = [
         sys.executable,
         str(TRANSCRIBER_SCRIPT),
         "--audio",
@@ -66,6 +68,9 @@ def build_transcription_command(
         "--mps-fallback",
         mps_fallback,
     ]
+    if diarize_only:
+        command.append("--diarize-only")
+    return command
 
 
 def run_transcription(
@@ -77,6 +82,7 @@ def run_transcription(
     backend="faster-whisper",
     diarization_device="cpu",
     mps_fallback="cpu",
+    diarize_only=False,
 ):
     """
     Run transcription step.
@@ -90,6 +96,7 @@ def run_transcription(
         backend: Transcription backend (faster-whisper/mlx/auto)
         diarization_device: Device used by pyannote (auto/cpu/cuda/mps)
         mps_fallback: Retry MPS diarization on CPU or fail
+        diarize_only: Reuse saved speech recognition, redo only speakers
 
     Returns:
         Path: Path to generated transcript file
@@ -119,6 +126,7 @@ def run_transcription(
         backend=backend,
         diarization_device=diarization_device,
         mps_fallback=mps_fallback,
+        diarize_only=diarize_only,
     )
 
     result = subprocess.run(cmd, check=False)
@@ -259,6 +267,7 @@ def process_meeting(
     diarization_device="cpu",
     mps_fallback="cpu",
     corrections=None,
+    diarize_only=False,
 ):
     """
     Run complete meeting processing pipeline.
@@ -278,6 +287,7 @@ def process_meeting(
         diarization_device: Device used by pyannote (auto/cpu/cuda/mps)
         mps_fallback: Retry MPS diarization on CPU or fail
         corrections: Transcription corrections YAML (default: analyzer's own)
+        diarize_only: Reuse saved speech recognition, redo only speakers
 
     Returns:
         dict: Paths to all generated files
@@ -332,6 +342,7 @@ def process_meeting(
             backend=backend,
             diarization_device=diarization_device,
             mps_fallback=mps_fallback,
+            diarize_only=diarize_only,
         )
     results["transcript"] = str(transcript_file)
 
@@ -397,6 +408,7 @@ def main():
         --mps-fallback: Retry failed MPS diarization on CPU (default: cpu)
         --corrections: Transcription corrections YAML (default: Litovel)
         --layout: Jekyll layout (default: meeting)
+        --diarize-only: Redo only speaker identification
         --skip-transcription: Skip transcription step
         --skip-analysis: Skip analysis step
 
@@ -543,7 +555,13 @@ Time estimates (2 hour audio on CPU):
         help="Jekyll layout name (default: meeting)",
     )
 
-    parser.add_argument(
+    transcription_mode = parser.add_mutually_exclusive_group()
+    transcription_mode.add_argument(
+        "--diarize-only",
+        action="store_true",
+        help="Redo only speaker identification, using the saved speech recognition",
+    )
+    transcription_mode.add_argument(
         "--skip-transcription",
         action="store_true",
         help="Skip transcription step (use existing transcript.txt)",
@@ -583,6 +601,7 @@ Time estimates (2 hour audio on CPU):
             diarization_device=args.diarization_device,
             mps_fallback=args.mps_fallback,
             corrections=args.corrections,
+            diarize_only=args.diarize_only,
             layout=args.layout,
             skip_transcription=args.skip_transcription,
             skip_analysis=args.skip_analysis,

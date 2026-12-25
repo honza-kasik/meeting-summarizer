@@ -36,6 +36,7 @@ Output in `output/`:
 ----
 output/
 ├── transcript.txt       # Timestamped transcript with speakers
+├── transcript.raw.json  # Raw speech recognition, reused by --diarize-only
 ├── topics.json          # Full topic analysis
 ├── llm_input.json       # Deterministic article brief for LLM
 ├── llm_prompt.txt       # Structured LLM prompt
@@ -550,6 +551,13 @@ Restart from the last completed step:
 
 [source,bash]
 ----
+# If speech recognition completed but speaker identification failed
+python process_meeting.py \
+  -i input/meeting.opus \
+  -d 2025-01-15 \
+  -n 23 \
+  --diarize-only
+
 # If transcription completed but analysis failed
 python process_meeting.py \
   -i input/meeting.opus \

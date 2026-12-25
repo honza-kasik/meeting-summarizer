@@ -380,7 +380,7 @@ def build_segments(df: pd.DataFrame, outdir: Path) -> pd.DataFrame:
                 "t_start": int(t),
                 "t_end": int(t_end),
                 "index": index,
-                "speakers": list(set(chunk["speaker"])),
+                "speakers": sorted(set(chunk["speaker"])),
                 "speaker_texts": (
                     chunk.groupby("speaker")["text"]
                     .apply(lambda x: " ".join(x))
@@ -542,6 +542,35 @@ def cluster_segments(X):
     )
     labels = clusterer.fit_predict(X.toarray())
     return labels
+
+
+def label_unclustered_runs(labels):
+    """
+    Turn each run of consecutive noise segments into a topic of its own.
+
+    HDBSCAN marks segments that resemble no other segment as noise (-1). In a
+    meeting these are often short, one-off agenda items, so dropping them would
+    silently lose content.
+
+    Args:
+        labels: Cluster labels in segment order
+
+    Returns:
+        list[int]: Labels without noise; new topics get the next free IDs
+    """
+    next_label = max(labels, default=-1) + 1
+    result = []
+    previous = None
+    for label in labels:
+        if label < 0 and previous is not None and previous < 0:
+            result.append(result[-1])
+        elif label < 0:
+            result.append(int(next_label))
+            next_label += 1
+        else:
+            result.append(int(label))
+        previous = label
+    return result
 
 
 # =========================
@@ -1186,7 +1215,7 @@ def main():
     X, vectorizer, lemma_maps = build_tfidf(segments, lemmatizer)
 
     print("Clustering...")
-    labels = cluster_segments(X)
+    labels = label_unclustered_runs(cluster_segments(X))
 
     print("Summarizing topics...")
     topics = summarize_topics(segments, labels, lemma_maps, lemmatizer)

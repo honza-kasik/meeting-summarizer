@@ -6,11 +6,12 @@ behind one pyannote adapter and can run on CPU, CUDA, or Apple MPS.
 """
 
 import argparse
+import json
 import os
 import platform
 import shutil
 import sys
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import timedelta
 from pathlib import Path
 from typing import Iterable
@@ -434,6 +435,30 @@ def _write_transcript(
             output_file.write(f"[{timestamp}] {speaker}:\n{text}\n\n")
 
 
+def _checkpoint_path(output_path: Path) -> Path:
+    """Return where raw speech recognition is kept next to the transcript."""
+
+    return output_path.with_suffix(".raw.json")
+
+
+def _save_segments(path: Path, segments: Iterable[TranscriptSegment]) -> None:
+    path.write_text(
+        json.dumps([asdict(s) for s in segments], ensure_ascii=False, indent=1),
+        encoding="utf-8",
+    )
+
+
+def _load_segments(path: Path) -> list[TranscriptSegment]:
+    if not path.exists():
+        raise FileNotFoundError(
+            f"No saved speech recognition at {path}. Run without --diarize-only first."
+        )
+    return [
+        TranscriptSegment(**item)
+        for item in json.loads(path.read_text(encoding="utf-8"))
+    ]
+
+
 def transcribe_audio(
     audio_path,
     output_path,
@@ -444,8 +469,13 @@ def transcribe_audio(
     backend="faster-whisper",
     diarization_device="cpu",
     mps_fallback="cpu",
+    diarize_only=False,
 ):
-    """Transcribe an audio file, identify speakers, and write annotations."""
+    """Transcribe an audio file, identify speakers, and write annotations.
+
+    With ``diarize_only``, speech recognition is loaded from the checkpoint of
+    an earlier run and only speaker identification is repeated.
+    """
 
     audio_path = Path(audio_path)
     output_path = Path(output_path)
@@ -464,11 +494,16 @@ def transcribe_audio(
     if mps_fallback == "cpu":
         os.environ.setdefault("PYTORCH_ENABLE_MPS_FALLBACK", "1")
 
-    resolved_backend = _resolve_backend(backend)
+    resolved_backend = None if diarize_only else _resolve_backend(backend)
     resolved_diarization_device = _resolve_diarization_device(diarization_device)
     output_path.parent.mkdir(parents=True, exist_ok=True)
 
-    if resolved_backend == "mlx":
+    checkpoint_path = _checkpoint_path(output_path)
+
+    if diarize_only:
+        print(f"▶ Loading saved speech recognition from {checkpoint_path}...")
+        segments = _load_segments(checkpoint_path)
+    elif resolved_backend == "mlx":
         try:
             segments = _transcribe_mlx(audio_path, whisper_model)
         except RuntimeError as exc:
@@ -487,8 +522,10 @@ def transcribe_audio(
             audio_path, whisper_model, device, compute_type
         )
 
-    print(f"▶ Saving transcription checkpoint to {output_path}...")
-    _write_transcript(output_path, segments, [])
+    if not diarize_only:
+        print(f"▶ Saving transcription checkpoint to {output_path}...")
+        _save_segments(checkpoint_path, segments)
+        _write_transcript(output_path, segments, [])
 
     turns = _diarize_audio(
         audio_path, hf_token, resolved_diarization_device, mps_fallback
@@ -554,6 +591,11 @@ Environment variables:
         default=DEFAULT_MPS_FALLBACK,
         help="what to do if MPS diarization fails (default: cpu)",
     )
+    parser.add_argument(
+        "--diarize-only",
+        action="store_true",
+        help="redo only speaker identification, using the saved speech recognition",
+    )
     return parser
 
 
@@ -580,6 +622,7 @@ def main() -> None:
             backend=args.backend,
             diarization_device=args.diarization_device,
             mps_fallback=args.mps_fallback,
+            diarize_only=args.diarize_only,
         )
     except Exception as exc:
         print(f"❌ Error: {exc}", file=sys.stderr)

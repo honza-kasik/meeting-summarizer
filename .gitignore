@@ -9,3 +9,9 @@ __pycache__/
 *.webm
 input/
 output/
+*.m4a
+*.opus
+*.wav
+.DS_Store
+.serena/
+.pytest_cache/

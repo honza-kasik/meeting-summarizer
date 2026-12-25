@@ -208,7 +208,11 @@ class TranscriberTests(unittest.TestCase):
             audio = Path(directory) / "meeting.m4a"
             audio.touch()
             output = Path(directory) / "transcript.txt"
-            with patch.object(transcriber, "_resolve_backend", return_value="mlx"):
+            with patch.object(
+                transcriber, "_resolve_backend", return_value="mlx"
+            ), patch.object(
+                transcriber, "_resolve_diarization_device", return_value="cpu"
+            ):
                 with patch.object(
                     transcriber,
                     "_transcribe_mlx",
@@ -262,6 +266,40 @@ class TranscriberTests(unittest.TestCase):
             content = output.read_text(encoding="utf-8")
 
         self.assertEqual(content, "[0:01:05] UNKNOWN:\nDobrý večer.\n\n")
+
+    def test_diarize_only_reuses_saved_speech_recognition(self):
+        segments = [transcriber.TranscriptSegment(65.5, 69, "Dobrý večer.")]
+        turns = [transcriber.SpeakerTurn(60, 70, "SPEAKER_00")]
+        with tempfile.TemporaryDirectory() as directory:
+            audio = Path(directory) / "meeting.m4a"
+            audio.touch()
+            output = Path(directory) / "transcript.txt"
+            with patch.object(
+                transcriber, "_resolve_diarization_device", return_value="cpu"
+            ), patch.object(
+                transcriber, "_transcribe_faster_whisper", return_value=segments
+            ) as recognize, patch.object(
+                transcriber,
+                "_diarize_audio",
+                side_effect=[RuntimeError("diarization failed"), turns],
+            ):
+                with self.assertRaises(RuntimeError):
+                    transcriber.transcribe_audio(audio, output, "medium", "token")
+                transcriber.transcribe_audio(
+                    audio, output, "medium", "token", diarize_only=True
+                )
+            content = output.read_text(encoding="utf-8")
+
+        recognize.assert_called_once()
+        self.assertEqual(content, "[0:01:05] SPEAKER_00:\nDobrý večer.\n\n")
+
+    def test_diarize_only_needs_a_saved_checkpoint(self):
+        with self.assertRaisesRegex(FileNotFoundError, "without --diarize-only"):
+            transcriber._load_segments(Path("missing.raw.json"))
+
+    def test_pipeline_scripts_do_not_depend_on_working_directory(self):
+        self.assertTrue(process_meeting.TRANSCRIBER_SCRIPT.is_absolute())
+        self.assertTrue(process_meeting.TRANSCRIBER_SCRIPT.exists())
 
     def test_complete_pipeline_forwards_backend_options(self):
         command = process_meeting.build_transcription_command(

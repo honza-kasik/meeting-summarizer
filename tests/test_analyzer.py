@@ -93,6 +93,13 @@ class TopicTests(unittest.TestCase):
         self.assertEqual(topic["time_range"], "0.0–8.0, 100.0–105.0 min")
         self.assertEqual(topic["representative_text"], [sentence])
 
+    def test_unclustered_runs_become_topics(self):
+        self.assertEqual(
+            analyzer.label_unclustered_runs([-1, -1, 0, -1, 1, 1, -1]),
+            [2, 2, 0, 3, 1, 1, 4],
+        )
+        self.assertEqual(analyzer.label_unclustered_runs([-1, -1]), [0, 0])
+
     def test_last_segment_ends_with_the_meeting(self):
         df = pd.DataFrame(
             [{"speaker": "A", "t_start": t, "t_end": t, "text": "x"} for t in (0, 350)]
