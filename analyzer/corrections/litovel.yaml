@@ -1,0 +1,30 @@
+# Speech-to-text corrections for Litovel meetings (wrong: right).
+# Matched as whole words, case-sensitively; list each inflected form separately.
+písavný: písemné
+Litovla: Litovle
+Litového: Litovel
+Litovl: Litovel
+Litovélo: Litovel
+Stavěnový: Stavební
+Stavěvní: Stavební
+navědomý: na vědomí
+zápisě: zápise
+krátkrobým: krátkodobým
+Ritovel: Litovel
+rozpoštením: rozpočtovým
+Litovilsko: Litovelsko
+Litovilskou: Litovelskou
+na Sovburgách: v Nasobůrkách
+psířiště: psí hřiště
+krum: korun
+zasadeny: zasazeny
+litovaské: litovelské
+po zemku: pozemku
+dobudové: důvodové
+Litovelezero: Litovel s.r.o.
+Žejrenko: ""  # TODO: find the correct name
+řezové: Březové
+Alomouckem: Olomouckém
+Alomoucko: Olomouckou
+Alomouckej: Olomoucké
+toveláci: litoveláci

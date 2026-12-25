@@ -132,13 +132,14 @@ def run_transcription(
     return transcript_file
 
 
-def run_analysis(transcript_file, output_dir):
+def run_analysis(transcript_file, output_dir, corrections=None):
     """
     Run analysis step.
 
     Args:
         transcript_file: Path to transcript file
         output_dir: Output directory path
+        corrections: Transcription corrections YAML (default: analyzer's own)
 
     Returns:
         Path: Path to generated llm_input.json file
@@ -163,6 +164,8 @@ def run_analysis(transcript_file, output_dir):
         "--outdir",
         str(output_dir),
     ]
+    if corrections:
+        cmd += ["--corrections", str(corrections)]
 
     result = subprocess.run(cmd, check=False)
     if result.returncode != 0:
@@ -255,6 +258,7 @@ def process_meeting(
     backend="faster-whisper",
     diarization_device="cpu",
     mps_fallback="cpu",
+    corrections=None,
 ):
     """
     Run complete meeting processing pipeline.
@@ -273,6 +277,7 @@ def process_meeting(
         backend: Transcription backend (faster-whisper/mlx/auto)
         diarization_device: Device used by pyannote (auto/cpu/cuda/mps)
         mps_fallback: Retry MPS diarization on CPU or fail
+        corrections: Transcription corrections YAML (default: analyzer's own)
 
     Returns:
         dict: Paths to all generated files
@@ -338,7 +343,9 @@ def process_meeting(
             raise FileNotFoundError(f"LLM input file not found: {llm_input_file}")
     else:
         llm_input_file = run_analysis(
-            transcript_file=transcript_file, output_dir=output_dir
+            transcript_file=transcript_file,
+            output_dir=output_dir,
+            corrections=corrections,
         )
     results["llm_input"] = str(llm_input_file)
 
@@ -388,6 +395,7 @@ def main():
         --compute-type: Compute precision (default: int8)
         --diarization-device: pyannote device (default: cpu)
         --mps-fallback: Retry failed MPS diarization on CPU (default: cpu)
+        --corrections: Transcription corrections YAML (default: Litovel)
         --layout: Jekyll layout (default: meeting)
         --skip-transcription: Skip transcription step
         --skip-analysis: Skip analysis step
@@ -523,6 +531,12 @@ Time estimates (2 hour audio on CPU):
     )
 
     parser.add_argument(
+        "--corrections",
+        type=Path,
+        help="YAML file with transcription corrections (default: Litovel)",
+    )
+
+    parser.add_argument(
         "--layout",
         type=str,
         default="meeting",
@@ -568,6 +582,7 @@ Time estimates (2 hour audio on CPU):
             backend=args.backend,
             diarization_device=args.diarization_device,
             mps_fallback=args.mps_fallback,
+            corrections=args.corrections,
             layout=args.layout,
             skip_transcription=args.skip_transcription,
             skip_analysis=args.skip_analysis,

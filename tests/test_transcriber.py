@@ -87,7 +87,12 @@ class TranscriberTests(unittest.TestCase):
         }
         with patch.object(transcriber, "_is_apple_silicon", return_value=True):
             with patch.dict(sys.modules, {"mlx_whisper": fake_mlx}):
-                segments = transcriber._transcribe_mlx(Path("meeting.m4a"), "large-v3")
+                with patch.object(
+                    transcriber, "_load_speech", return_value=([0] * 16000, [(0, 16000)])
+                ):
+                    segments = transcriber._transcribe_mlx(
+                        Path("meeting.m4a"), "large-v3"
+                    )
 
         self.assertEqual(
             segments,
@@ -98,6 +103,44 @@ class TranscriberTests(unittest.TestCase):
             "mlx-community/whisper-large-v3-mlx",
         )
         self.assertEqual(fake_mlx.transcribe.call_args.kwargs["language"], "cs")
+
+    def test_mlx_transcribes_only_speech_and_restores_timestamps(self):
+        fake_mlx = Mock()
+        fake_mlx.transcribe.return_value = {
+            "segments": [{"start": 1, "end": 2, "text": "Bod."}]
+        }
+        rate = transcriber.SAMPLE_RATE
+        audio = list(range(100 * rate))
+        clips = [(10 * rate, 20 * rate), (60 * rate, 65 * rate)]
+        with patch.object(transcriber, "_is_apple_silicon", return_value=True):
+            with patch.dict(sys.modules, {"mlx_whisper": fake_mlx}):
+                with patch.object(
+                    transcriber, "_load_speech", return_value=(audio, clips)
+                ):
+                    segments = transcriber._transcribe_mlx(Path("a.m4a"), "tiny")
+
+        self.assertEqual([(s.start, s.end) for s in segments], [(11, 12), (61, 62)])
+        sent = [c.args[0] for c in fake_mlx.transcribe.call_args_list]
+        self.assertEqual([len(clip) for clip in sent], [10 * rate, 5 * rate])
+        self.assertEqual(sent[1][0], 60 * rate)
+
+    def test_speech_clips_merge_only_across_short_gaps(self):
+        self.assertEqual(
+            transcriber._merge_speech_clips([(0, 10), (15, 20), (26, 30)], 5),
+            [(0, 20), (26, 30)],
+        )
+
+    def test_faster_whisper_filters_silence(self):
+        fake = Mock()
+        fake.WhisperModel.return_value.transcribe.return_value = (
+            [],
+            SimpleNamespace(language="cs", language_probability=1.0),
+        )
+        with patch.dict(sys.modules, {"faster_whisper": fake}):
+            transcriber._transcribe_faster_whisper(Path("a"), "tiny", "cpu", "int8")
+
+        kwargs = fake.WhisperModel.return_value.transcribe.call_args.kwargs
+        self.assertTrue(kwargs["vad_filter"])
 
     def test_exclusive_diarization_is_preferred(self):
         regular = FakeAnnotation([(0, 5, "REGULAR")])

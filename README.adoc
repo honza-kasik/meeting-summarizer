@@ -144,6 +144,14 @@ python analyzer/analyze_meeting_topics.py \
   --outdir output/
 ----
 
+Lines Whisper is known to invent during silence and immediate repeats of the same
+line are ignored. The transcript file itself is left unchanged.
+
+**Corrections for your town**: recurring speech-to-text mistakes are fixed using
+`analyzer/corrections/litovel.yaml`. For another town, create a similar file and
+pass it with `--corrections` (also accepted by `process_meeting.py`). Entries match
+whole words only, so list each inflected form separately.
+
 **Documentation**: See `analyzer/analyze_meeting_topics.py` docstrings
 
 === 3. Article Generator
@@ -174,6 +182,7 @@ python article-generator/generate_meeting_article.py \
 * `meeting_overview`: total duration, number of included topics, longest topics, procedural share, discussion share, meeting character
 * `priority_topics`: the strongest topics for the article lead
 * `topics`: chronological topic entries with timing, speaker signals, keywords, summary hints and structured evidence
+* `omitted_topics`: keywords and timing of topics that were too short or over the topic limit
 
 Example shape:
 

@@ -24,6 +24,9 @@ DEFAULT_DIARIZATION_DEVICE = "cpu"
 DEFAULT_MPS_FALLBACK = "cpu"
 MACOS_FFMPEG_REEXEC_MARKER = "MEETING_TRANSCRIBER_FFMPEG_REEXEC"
 
+SAMPLE_RATE = 16000  # Whisper and Silero VAD both work on 16 kHz audio
+MAX_SPEECH_GAP = 5.0  # Seconds of silence kept inside one MLX speech clip
+
 DIARIZATION_MODEL = "pyannote/speaker-diarization-community-1"
 
 WHISPER_MODELS = ("tiny", "base", "small", "medium", "large-v2", "large-v3")
@@ -185,7 +188,11 @@ def _transcribe_faster_whisper(
 
     print("▶ Transcribing audio with faster-whisper...")
     try:
-        raw_segments, info = model.transcribe(str(audio_path), language="cs")
+        raw_segments, info = model.transcribe(
+            str(audio_path),
+            language="cs",
+            vad_filter=True,  # Whisper invents text when it is given silence
+        )
         segments = [
             TranscriptSegment(
                 start=float(segment.start),
@@ -205,6 +212,40 @@ def _transcribe_faster_whisper(
     return segments
 
 
+def _merge_speech_clips(
+    clips: Iterable[tuple[int, int]], max_gap: int
+) -> list[tuple[int, int]]:
+    """Join speech clips separated by at most ``max_gap`` samples."""
+
+    merged: list[tuple[int, int]] = []
+    for start, end in clips:
+        if merged and start - merged[-1][1] <= max_gap:
+            merged[-1] = (merged[-1][0], end)
+        else:
+            merged.append((start, end))
+    return merged
+
+
+def _load_speech(audio_path: Path):
+    """Decode audio and locate speech, returning (samples, clips)."""
+
+    try:
+        from faster_whisper.audio import decode_audio
+        from faster_whisper.vad import get_speech_timestamps
+    except ImportError as exc:
+        raise RuntimeError(
+            "Voice detection requires faster-whisper. "
+            "Install requirements-transcriber-apple.txt."
+        ) from exc
+
+    try:
+        audio = decode_audio(str(audio_path), sampling_rate=SAMPLE_RATE)
+        clips = [(clip["start"], clip["end"]) for clip in get_speech_timestamps(audio)]
+    except Exception as exc:
+        raise RuntimeError(f"Voice detection failed: {exc}") from exc
+    return audio, _merge_speech_clips(clips, int(MAX_SPEECH_GAP * SAMPLE_RATE))
+
+
 def _transcribe_mlx(audio_path: Path, whisper_model: str) -> list[TranscriptSegment]:
     """Transcribe through MLX/Metal on Apple Silicon."""
 
@@ -221,29 +262,39 @@ def _transcribe_mlx(audio_path: Path, whisper_model: str) -> list[TranscriptSegm
 
     model_id = MLX_MODEL_IDS[whisper_model]
     print(f"▶ Loading MLX Whisper model ({model_id})...")
+    print("▶ Detecting speech...")
+    audio, clips = _load_speech(audio_path)
+    speech_seconds = sum(end - start for start, end in clips) / SAMPLE_RATE
+    print(f"  Found {_format_timestamp(speech_seconds)} of speech")
+
+    # Whisper invents text when it is given silence, so transcribe only speech.
+    # mlx_whisper's clip_timestamps does not skip the gaps between clips, hence
+    # one call per clip with its timestamps shifted back to the full recording.
     print("▶ Transcribing audio with MLX/Metal...")
+    segments = []
     try:
-        result = mlx_whisper.transcribe(
-            str(audio_path),
-            path_or_hf_repo=model_id,
-            language="cs",
-            task="transcribe",
-            verbose=False,
-        )
-        segments = [
-            TranscriptSegment(
-                start=float(segment["start"]),
-                end=float(segment["end"]),
-                text=str(segment["text"]).strip(),
+        for index, (start, end) in enumerate(clips, 1):
+            offset = start / SAMPLE_RATE
+            print(f"  Clip {index}/{len(clips)} from {_format_timestamp(offset)}")
+            result = mlx_whisper.transcribe(
+                audio[start:end],
+                path_or_hf_repo=model_id,
+                language="cs",
+                task="transcribe",
+                verbose=None,
             )
-            for segment in result.get("segments", [])
-            if str(segment.get("text", "")).strip()
-        ]
+            segments.extend(
+                TranscriptSegment(
+                    start=offset + float(segment["start"]),
+                    end=offset + float(segment["end"]),
+                    text=str(segment["text"]).strip(),
+                )
+                for segment in result.get("segments", [])
+                if str(segment.get("text", "")).strip()
+            )
     except Exception as exc:
         raise RuntimeError(f"MLX transcription failed: {exc}") from exc
 
-    language = result.get("language", "cs")
-    print(f"  Detected language: {language}")
     return segments
 
 
