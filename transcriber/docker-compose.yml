@@ -1,6 +1,8 @@
 services:
   transcriber:
-    build: .
+    build:
+      context: ..
+      dockerfile: transcriber/Dockerfile
     container_name: zastupitelstvo_transcriber
     volumes:
       - ../input:/app/input:ro       # Mount input directory (read-only)

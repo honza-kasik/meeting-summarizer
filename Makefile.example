@@ -15,8 +15,11 @@ OUTPUT_DIR = output
 
 # Processing options
 WHISPER_MODEL = medium        # Options: tiny, base, small, medium, large-v2, large-v3
+TRANSCRIBER_BACKEND = faster-whisper # Options: faster-whisper, mlx, auto
 DEVICE = cpu                  # Options: cpu, cuda
 COMPUTE_TYPE = int8           # Options: int8, float16, float32
+DIARIZATION_DEVICE = cpu      # Options: auto, cpu, cuda, mps
+MPS_FALLBACK = cpu            # Options: cpu, error
 JEKYLL_LAYOUT = meeting       # Jekyll layout name
 
 # Python interpreter
@@ -47,9 +50,12 @@ $(OUTPUT_DIR)/jekyll_draft.md: $(INPUT_AUDIO)
 		--date $(MEETING_DATE) \
 		--number $(MEETING_NUMBER) \
 		--outdir $(OUTPUT_DIR) \
+		--backend $(TRANSCRIBER_BACKEND) \
 		--model $(WHISPER_MODEL) \
 		--device $(DEVICE) \
 		--compute-type $(COMPUTE_TYPE) \
+		--diarization-device $(DIARIZATION_DEVICE) \
+		--mps-fallback $(MPS_FALLBACK) \
 		--layout $(JEKYLL_LAYOUT)
 
 # Alternative: Run individual steps
@@ -59,9 +65,12 @@ $(OUTPUT_DIR)/jekyll_draft.md: $(INPUT_AUDIO)
 # 	$(PYTHON) transcriber/transcribe.py \
 # 		--audio $< \
 # 		--output $@ \
+# 		--backend $(TRANSCRIBER_BACKEND) \
 # 		--model $(WHISPER_MODEL) \
 # 		--device $(DEVICE) \
-# 		--compute-type $(COMPUTE_TYPE)
+# 		--compute-type $(COMPUTE_TYPE) \
+# 		--diarization-device $(DIARIZATION_DEVICE) \
+# 		--mps-fallback $(MPS_FALLBACK)
 #
 # $(OUTPUT_DIR)/llm_input.json: $(OUTPUT_DIR)/transcript.txt
 # 	$(PYTHON) analyzer/analyze_meeting_topics.py \
@@ -125,8 +134,11 @@ help:
 	@echo "  MEETING_NUMBER    Meeting number (current: $(MEETING_NUMBER))"
 	@echo "  INPUT_AUDIO       Input audio file (current: $(INPUT_AUDIO))"
 	@echo "  WHISPER_MODEL     Whisper model size (current: $(WHISPER_MODEL))"
+	@echo "  TRANSCRIBER_BACKEND ASR backend (current: $(TRANSCRIBER_BACKEND))"
 	@echo "  DEVICE            Processing device (current: $(DEVICE))"
+	@echo "  DIARIZATION_DEVICE Speaker device (current: $(DIARIZATION_DEVICE))"
 	@echo ""
 	@echo "Examples:"
 	@echo "  make MEETING_DATE=2025-02-12 MEETING_NUMBER=24"
 	@echo "  make WHISPER_MODEL=large-v3 DEVICE=cuda"
+	@echo "  make TRANSCRIBER_BACKEND=mlx WHISPER_MODEL=large-v3 DIARIZATION_DEVICE=mps"

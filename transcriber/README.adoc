@@ -4,9 +4,11 @@ Transcribes audio files using Whisper and identifies speakers using pyannote.aud
 
 == Features
 
-* *Speech-to-text*: Uses OpenAI's Whisper model for accurate Czech transcription
+* *Speech-to-text*: Uses faster-whisper on CPU/CUDA or MLX Whisper on Apple Silicon
 * *Speaker identification*: Automatically identifies and labels different speakers
 * *Timestamped output*: Each segment includes timestamp in HH:MM:SS format
+* *Apple Silicon acceleration*: Uses Metal for transcription and MPS for diarization
+* *Safe MPS fallback*: Can retry speaker diarization on CPU if an MPS operation fails
 * *Compatible with analyzer*: Output format matches the analyzer pipeline input
 * *Docker support*: Run in isolated container with all dependencies
 
@@ -18,7 +20,7 @@ You need a HuggingFace token to download the speaker diarization models:
 
 1. Create account at https://huggingface.co
 2. Get token at https://huggingface.co/settings/tokens
-3. Accept pyannote license at https://huggingface.co/pyannote/speaker-diarization
+3. Accept the model conditions at https://huggingface.co/pyannote/speaker-diarization-community-1
 4. Set `HF_TOKEN` environment variable
 
 === Dependencies
@@ -27,7 +29,8 @@ If running locally (not in Docker):
 
 * Python 3.10+
 * ffmpeg
-* See `requirements.txt` for Python packages
+* `requirements-transcriber.txt` for portable CPU/CUDA support
+* `requirements-transcriber-apple.txt` for Apple Silicon MLX/MPS support
 
 == Usage
 
@@ -73,6 +76,24 @@ python transcribe.py \
   --output ../output/transcript.txt
 ----
 
+=== Apple Silicon (M1 or newer)
+
+[source,bash]
+----
+pip install -r requirements-transcriber-apple.txt
+
+python transcriber/transcribe.py \
+  --audio input/meeting.m4a \
+  --output output/transcript.txt \
+  --backend mlx \
+  --model large-v3 \
+  --diarization-device mps \
+  --mps-fallback cpu
+----
+
+The existing `faster-whisper` backend remains the default. With
+`--mps-fallback cpu`, an MPS diarization failure is retried on CPU.
+
 == Command Line Options
 
 [source,bash]
@@ -87,6 +108,10 @@ Required arguments:
 
 Optional arguments:
 
+* `--backend`: Speech-to-text backend (default: `faster-whisper`)
+** Options: `faster-whisper`, `mlx`, `auto`
+** `auto` selects MLX on Apple Silicon and faster-whisper elsewhere; it falls
+back to faster-whisper if Metal is unavailable
 * `--model`: Whisper model size (default: medium)
 ** Options: `tiny`, `base`, `small`, `medium`, `large-v2`, `large-v3`
 ** Larger models are more accurate but slower
@@ -95,6 +120,11 @@ Optional arguments:
 * `--compute-type`: Computation precision (default: int8)
 ** Options: `int8`, `float16`, `float32`
 ** Lower precision is faster but less accurate
+** Applies only to faster-whisper
+* `--diarization-device`: Device for pyannote (default: `cpu`)
+** Options: `auto`, `cpu`, `cuda`, `mps`
+* `--mps-fallback`: Behavior when MPS diarization fails (default: `cpu`)
+** Options: `cpu`, `error`
 
 == Output Format
 
@@ -112,6 +142,11 @@ Zahajuji 22. zasedání zastupitelstva města Litovel.
 ----
 
 This format is directly compatible with the analyzer pipeline.
+
+The output file is first written immediately after speech recognition with
+`UNKNOWN` speaker labels. Diarization then replaces those labels in the same
+file. If diarization fails or is interrupted, the timestamped transcription
+checkpoint remains available instead of being lost.
 
 == Examples
 
@@ -142,6 +177,33 @@ python transcribe.py \
   --device cuda \
   --compute-type float16
 ----
+
+=== Using Apple Silicon
+
+[source,bash]
+----
+python transcribe.py \
+  --audio meeting.m4a \
+  --output transcript.txt \
+  --backend mlx \
+  --model large-v3 \
+  --diarization-device mps
+----
+
+== Backends
+
+[cols="1,1,1"]
+|===
+| Backend | Hardware | Notes
+
+| `faster-whisper`
+| CPU or NVIDIA CUDA
+| Portable default; uses `--device` and `--compute-type`
+
+| `mlx`
+| Apple Silicon Metal
+| Native Apple acceleration; install the Apple requirements
+|===
 
 == Model Sizes and Performance
 
@@ -228,7 +290,33 @@ echo "HF_TOKEN=your_token_here" > .env
 === "Failed to load diarization model"
 
 Accept the pyannote license at:
-https://huggingface.co/pyannote/speaker-diarization
+https://huggingface.co/pyannote/speaker-diarization-community-1
+
+Community-1 requires pyannote.audio 4.x. Reinstall the current transcriber
+requirements if an older 3.x version is present.
+
+=== "MLX backend is not installed"
+
+[source,bash]
+----
+pip install -r requirements-transcriber-apple.txt
+----
+
+MLX requires Python running natively on Apple Silicon.
+
+=== TorchCodec cannot load `libavutil` on macOS
+
+The transcriber CLI automatically finds Homebrew's FFmpeg libraries and
+relaunches itself with `DYLD_FALLBACK_LIBRARY_PATH`. For code that imports the
+transcriber as a library, set the path before starting Python:
+
+[source,bash]
+----
+export DYLD_FALLBACK_LIBRARY_PATH="$(brew --prefix ffmpeg)/lib"
+----
+
+Set `FFMPEG_LIBRARY_PATH` if FFmpeg's libraries are in a nonstandard directory;
+the CLI will add it to the dynamic-loader fallback path during startup.
 
 === Out of memory
 
