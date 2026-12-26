@@ -134,6 +134,8 @@ def prepare_topics_for_llm(topics_or_brief):
             "priority_topics": topics_or_brief.get("priority_topics", []),
             "topics": topics,
             "omitted_topics": topics_or_brief.get("omitted_topics", []),
+            "motions": topics_or_brief.get("motions", []),
+            "unmatched_votes": topics_or_brief.get("unmatched_votes", []),
         }
 
     topics = sorted(topics_or_brief, key=lambda topic: topic.get("order", 0))
@@ -197,12 +199,30 @@ def prepare_topics_for_llm(topics_or_brief):
         ],
         "topics": topics,
         "omitted_topics": [],
+        "motions": [],
+        "unmatched_votes": [],
     }
 
 
 # =========================
 # LLM PROMPT GENERATION
 # =========================
+
+# Kept in the brief for people checking the article, but useless to the LLM
+PROMPT_EXCLUDED_KEYS = {"seconds", "video_url"}
+
+
+def _to_prompt_json(value):
+    """Serialize brief data for the prompt without PROMPT_EXCLUDED_KEYS."""
+    def strip(item):
+        if isinstance(item, dict):
+            return {k: strip(v) for k, v in item.items() if k not in PROMPT_EXCLUDED_KEYS}
+        if isinstance(item, list):
+            return [strip(v) for v in item]
+        return item
+
+    return json.dumps(strip(value), ensure_ascii=False, indent=2)
+
 
 def build_llm_prompt(article_brief):
     """
@@ -218,6 +238,8 @@ def build_llm_prompt(article_brief):
     priority_topics = article_brief.get("priority_topics", [])
     topics = article_brief.get("topics", [])
     omitted_topics = article_brief.get("omitted_topics", [])
+    motions = article_brief.get("motions", [])
+    unmatched_votes = article_brief.get("unmatched_votes", [])
 
     return f"""
 Jsi redaktor regionálního zpravodajství.
@@ -238,6 +260,10 @@ Pravidla:
 - nepiš hodnotící nebo komentátorský text; silnější vysvětlující formulace používej jen tehdy, když jsou opřené o evidence
 - vyhni se prázdným větám typu "zastupitelé dále řešili různé body", pokud mají podklady konkrétní obsah
 - když jsou podklady řídké nebo šumové, přiznej stručnost tématu místo doplňování falešné konkrétnosti
+- o tom, co zastupitelstvo rozhodlo, piš jen podle pole "result" v seznamu Přečtené návrhy; text návrhu se čte před hlasováním, takže sám o sobě neznamená schválení
+- návrh s výsledkem "nepřijato" popiš jako neschválený; u výsledku "nezjištěno" nikdy netvrď ani nenaznačuj, že návrh prošel nebo neprošel
+- procedurální návrhy ("procedural": true) vynech nebo zmiň nanejvýš jednou větou
+- přepis je automatický; zjevně zkomolená slova a jména nepřebírej, raději formuluj obecněji
 - piš česky
 
 Cílová délka:
@@ -258,7 +284,13 @@ Priority Topics:
 {json.dumps(priority_topics, ensure_ascii=False, indent=2)}
 
 Topics In Reading Order:
-{json.dumps(topics, ensure_ascii=False, indent=2)}
+{_to_prompt_json(topics)}
+
+Přečtené návrhy:
+{_to_prompt_json(motions)}
+
+Hlasování bez rozpoznaného návrhu (použij jen tehdy, když jejich předmět jasně plyne z důkazů u tématu ve stejném čase):
+{_to_prompt_json(unmatched_votes)}
 
 Omitted Topics (jen klíčová slova bez důkazů; nanejvýš stručně zmiň, že se probíraly, nic nedomýšlej):
 {json.dumps(omitted_topics, ensure_ascii=False, indent=2)}

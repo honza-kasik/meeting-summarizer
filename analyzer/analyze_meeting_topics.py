@@ -22,9 +22,12 @@ rather than making subjective decisions about what's important.
 import argparse
 import re
 import json
+from bisect import bisect_right
+from datetime import timedelta
 from pathlib import Path
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from collections import defaultdict, Counter
-from functools import lru_cache
+from functools import lru_cache, partial
 
 import pandas as pd
 import yaml
@@ -33,6 +36,9 @@ from tqdm import tqdm
 from sklearn.feature_extraction.text import TfidfVectorizer
 import hdbscan
 import ufal.morphodita as morphodita
+
+from motions import extract_motions
+from sections import build_sections, sections_to_json, sections_to_markdown
 
 
 
@@ -56,7 +62,8 @@ MIN_TOPIC_SIZE = 2     # Minimum number of segments required to form a topic clu
 UNWANTED_KEYWORDS = {
     "být", "mít", "říci", "říkat", "chtít", "moci",
     "dělat", "vědět", "myslit", "jít", "prosit", 
-    "udělat", "řešit", "mluvit", "věc"
+    "udělat", "řešit", "mluvit", "věc", "muset", "vidět", "děkovat",
+    "poprosit", "pan", "paní"
 }
 
 # Transcription error corrections - speech-to-text mistakes specific to one town
@@ -84,6 +91,12 @@ DOMAIN_HINTS = {
     "pozemek": "majetek města",
     "škola": "školství",
     "mikroregion": "meziobecní spolupráce",
+    "územní": "územní plán",
+    "odpočívka": "dálniční odpočívka",
+    "lom": "těžba a kamenolom",
+    "kamenolom": "těžba a kamenolom",
+    "těžba": "těžba a kamenolom",
+    "povodňový": "protipovodňová ochrana",
 }
 
 # Hint keywords - used to find representative sentences that match topic hints
@@ -93,6 +106,10 @@ HINT_KEYWORDS = {
     "kanalizace": ["kanalizace", "kanál"],
     "místní komunikace": ["silnice", "chodník", "cesta"],
     "průběh stavby": ["stavba", "výkop", "projekt"],
+    "územní plán": ["územní plán", "územního plánu", "územním plánu"],
+    "dálniční odpočívka": ["odpočív"],
+    "těžba a kamenolom": ["lom", "těžb"],
+    "protipovodňová ochrana": ["povod"],
 }
 
 # =========================
@@ -173,15 +190,15 @@ def _find_hint_sentence(sentences, hint):
 
     Args:
         sentences: List of sentence strings to search
-        hint: Topic hint string (must be a key in HINT_KEYWORDS)
+        hint: Topic hint string, one or more HINT_KEYWORDS keys joined by ", "
 
     Returns:
         str or None: First matching sentence, or None if no match found
     """
-    if not hint or hint not in HINT_KEYWORDS:
-        return None
-
-    keywords = HINT_KEYWORDS[hint]
+    keywords = [
+        keyword for part in (hint or "").split(", ")
+        for keyword in HINT_KEYWORDS.get(part, [])
+    ]
 
     for s in sentences:
         s_l = s.lower()
@@ -300,6 +317,7 @@ def merge_utterances(df) -> pd.DataFrame:
             - t_start: start timestamp in seconds (int)
             - t_end: end timestamp in seconds (int)
             - text: combined utterance text (str)
+            - parts: (timestamp, text) of each original utterance (list)
             - word_count: number of words (int)
     """
     merged = []
@@ -314,6 +332,7 @@ def merge_utterances(df) -> pd.DataFrame:
             and row.t - current["t_end"] <= MERGE_GAP
         ):
             current["text"] += " " + row.text
+            current["parts"].append((row.t, row.text))
             current["t_end"] = row.t
         else:
             # Start new utterance
@@ -324,6 +343,7 @@ def merge_utterances(df) -> pd.DataFrame:
                 "t_start": row.t,
                 "t_end": row.t,
                 "text": row.text,
+                "parts": [(row.t, row.text)],
                 "word_count": len(row.text.split())
             }
 
@@ -355,6 +375,8 @@ def build_segments(df: pd.DataFrame, outdir: Path) -> pd.DataFrame:
             - index: segment number (int)
             - speakers: list of speaker names in segment (list[str])
             - speaker_texts: dict mapping speaker to combined text (dict)
+            - speaker_parts: dict mapping speaker to (timestamp, text) pairs;
+              not written to segments.json
             - word_count: total words in segment (int)
 
     Side effects:
@@ -386,6 +408,11 @@ def build_segments(df: pd.DataFrame, outdir: Path) -> pd.DataFrame:
                     .apply(lambda x: " ".join(x))
                     .to_dict()
                 ),
+                "speaker_parts": (
+                    chunk.groupby("speaker")["parts"]
+                    .apply(lambda x: [part for parts in x for part in parts])
+                    .to_dict()
+                ),
                 "word_count": int(chunk["text"].str.split().str.len().sum())
             })
             index = index + 1
@@ -395,7 +422,14 @@ def build_segments(df: pd.DataFrame, outdir: Path) -> pd.DataFrame:
 
     # Save segments to file
     Path(outdir / "segments.json").write_text(
-        json.dumps(segments, ensure_ascii=False, indent=2),
+        json.dumps(
+            [
+                {key: value for key, value in segment.items() if key != "speaker_parts"}
+                for segment in segments
+            ],
+            ensure_ascii=False,
+            indent=2
+        ),
         encoding="utf-8"
     )
 
@@ -489,13 +523,11 @@ def build_tfidf(segments: pd.DataFrame, lemmatizer: Lemmatizer):
         lemmatizer: Lemmatizer instance for text processing
 
     Returns:
-        tuple: (X, vectorizer, lemma_maps) where:
+        tuple: (X, vectorizer) where:
             - X: scipy sparse matrix of TF-IDF vectors (n_segments × n_features)
             - vectorizer: fitted TfidfVectorizer for feature inspection
-            - lemma_maps: list of Counter objects with lemma frequencies per segment
     """
     docs = []
-    lemma_maps = []
 
     # Lemmatize each segment
     for seg in tqdm(segments.itertuples(), total=len(segments)):
@@ -503,7 +535,6 @@ def build_tfidf(segments: pd.DataFrame, lemmatizer: Lemmatizer):
 
         lemmas = lemmatizer.lemmatize(full_text)
 
-        lemma_maps.append(Counter(lemmas))
         docs.append(" ".join(lemmas))
 
     # Build TF-IDF vectors
@@ -514,7 +545,7 @@ def build_tfidf(segments: pd.DataFrame, lemmatizer: Lemmatizer):
     )
 
     X = vectorizer.fit_transform(docs)
-    return X, vectorizer, lemma_maps
+    return X, vectorizer
 
 # =========================
 # STEP 6: CLUSTERING
@@ -588,18 +619,19 @@ def _merge_intervals(segs):
     return intervals
 
 
-def _compute_top_lemmas(idxs, lemma_maps):
-    """Extract and filter top lemmas from segments."""
-    lemma_counter = Counter()
-    for i in idxs:
-        lemma_counter.update(lemma_maps[i])
+def _compute_top_lemmas(idxs, X, feature_names):
+    """
+    Pick the lemmas most characteristic of the given segments.
 
-    top_lemmas = [
-        lemma for lemma, _ in lemma_counter.most_common(20)
-        if lemma not in UNWANTED_KEYWORDS
-    ][:15]
-
-    return top_lemmas
+    Ranking by summed TF-IDF instead of raw counts keeps words common to the
+    whole meeting ("město", "zastupitelstvo") from describing every topic.
+    """
+    weights = X[idxs].sum(axis=0).A1
+    ranked = sorted(
+        (i for i in weights.nonzero()[0] if feature_names[i] not in UNWANTED_KEYWORDS),
+        key=lambda i: (-weights[i], feature_names[i])
+    )
+    return [str(feature_names[i]) for i in ranked[:15]]
 
 
 def _analyze_speakers(segs):
@@ -743,15 +775,53 @@ def _sentence_information_score(sentence):
     return score
 
 
+def format_timestamp(seconds):
+    """Format seconds the way the transcript does, e.g. 1:10:19."""
+    return str(timedelta(seconds=int(seconds)))
+
+
+def link_to_moment(video_url, seconds):
+    """Return the video URL opening at the given second (YouTube's t parameter)."""
+    parts = urlsplit(video_url)
+    query = [(key, value) for key, value in parse_qsl(parts.query) if key != "t"]
+    query.append(("t", f"{int(seconds)}s"))
+    return urlunsplit(parts._replace(query=urlencode(query)))
+
+
+def _timed_sentences(parts):
+    """
+    Split one speaker's utterances into sentences with their start times.
+
+    Sentences may span several utterances; a sentence is given the time of the
+    utterance in which it begins.
+
+    Args:
+        parts: List of (timestamp, text) in time order
+
+    Returns:
+        list[tuple]: (timestamp, sentence)
+    """
+    offsets = []
+    length = 0
+    for _, text in parts:
+        offsets.append(length)
+        length += len(text) + 1
+    full_text = " ".join(text for _, text in parts)
+
+    sentences = []
+    for match in re.finditer(r"\S.*?(?:(?<=[.!?])(?=\s)|$)", full_text, re.DOTALL):
+        t = parts[bisect_right(offsets, match.start()) - 1][0]
+        sentences.append((int(t), match.group().strip()))
+    return sentences
+
+
 def _collect_sentence_candidates(segs, top_lemmas, topic_hint, lemmatize):
     """Build scored sentence candidates with metadata from topic segments."""
     candidates = []
 
     for seg in sorted(segs, key=lambda seg: seg.t_start):
-        ordered_texts = [seg.speaker_texts[speaker] for speaker in sorted(seg.speaker_texts)]
-        for text in ordered_texts:
-            for sentence in re.split(r'(?<=[.!?])\s+', text):
-                sentence = sentence.strip()
+        for speaker in sorted(seg.speaker_parts):
+            for t, sentence in _timed_sentences(seg.speaker_parts[speaker]):
                 if len(sentence.split()) <= 8:
                     continue
 
@@ -776,9 +846,7 @@ def _collect_sentence_candidates(segs, top_lemmas, topic_hint, lemmatize):
                     "score": round(score, 3),
                     "evidence_type": evidence_type,
                     "segment_id": int(seg.name),
-                    "start_minute": _seconds_to_minutes(seg.t_start),
-                    "end_minute": _seconds_to_minutes(seg.t_end),
-                    "time_range": _format_minute_ranges([(seg.t_start, seg.t_end)]),
+                    "t": t,
                 })
 
     unique_candidates = []
@@ -840,7 +908,7 @@ def _select_representative_evidence(candidates, topic_hint, evidence_budget):
         candidates,
         key=lambda candidate: (
             -candidate["score"],
-            candidate["start_minute"],
+            candidate["t"],
             candidate["segment_id"],
             candidate["text"]
         )
@@ -864,9 +932,8 @@ def _select_representative_evidence(candidates, topic_hint, evidence_budget):
     return [
         {
             "text": candidate["text"],
-            "time_range": candidate["time_range"],
-            "start_minute": candidate["start_minute"],
-            "end_minute": candidate["end_minute"],
+            "time": format_timestamp(candidate["t"]),
+            "seconds": candidate["t"],
             "evidence_type": candidate["evidence_type"],
         }
         for candidate in selected
@@ -910,7 +977,7 @@ def _build_topic_summary_hint(topic_hint, top_lemmas, evidence):
     return "; ".join(hint_parts)
 
 
-def summarize_topics(segments: pd.DataFrame, labels, lemma_maps, lemmatizer):
+def summarize_topics(segments: pd.DataFrame, labels, X, feature_names, lemmatizer):
     """
     Aggregate segments into topic summaries with metadata and representative text.
 
@@ -936,7 +1003,7 @@ def summarize_topics(segments: pd.DataFrame, labels, lemma_maps, lemmatizer):
         intervals = _merge_intervals(segs)
         t_start, t_end = intervals[0][0], intervals[-1][1]
         time_minutes = _seconds_to_minutes(sum(end - start for start, end in intervals))
-        top_lemmas = _compute_top_lemmas(idxs, lemma_maps)
+        top_lemmas = _compute_top_lemmas(idxs, X, feature_names)
         speaker_stats = _analyze_speakers(segs)
         topic_type = _determine_topic_type(speaker_stats)
         topic_hint = _generate_topic_hint(top_lemmas)
@@ -989,9 +1056,11 @@ def summarize_topics(segments: pd.DataFrame, labels, lemma_maps, lemmatizer):
 def build_llm_query_payload(
     topics,
     min_minutes=2.0,
-    max_topics=15,
+    max_topics=25,
     max_priority_topics=3,
-    meeting_minutes=None):
+    meeting_minutes=None,
+    motions=(),
+    unmatched_votes=()):
     """
     Prepare structured input for LLM from topic summaries.
 
@@ -1007,10 +1076,12 @@ def build_llm_query_payload(
     Args:
         topics: List of topic dicts from summarize_topics()
         min_minutes: Minimum topic duration to include (default: 2.0)
-        max_topics: Maximum number of topics to include (default: 15)
+        max_topics: Maximum number of topics to include (default: 25)
         max_priority_topics: Maximum priority topics for lead guidance
         meeting_minutes: Real meeting length; without it, the sum of the
             included topics is used as an estimate
+        motions: Motions from extract_motions()
+        unmatched_votes: Votes from extract_motions() that match no motion
 
     Returns:
         dict: Deterministic article brief with meeting overview and topics
@@ -1139,7 +1210,31 @@ def build_llm_query_payload(
         ],
         "topics": llm_topics,
         "omitted_topics": omitted_topics,
+        "motions": [
+            {
+                "time": format_timestamp(motion["t"]),
+                "seconds": motion["t"],
+                **{key: value for key, value in motion.items() if key != "t"},
+            }
+            for motion in motions
+        ],
+        "unmatched_votes": [
+            {
+                "time": format_timestamp(vote["t"]),
+                "seconds": vote["t"],
+                "votes": vote["votes"],
+                "result": vote["result"],
+            }
+            for vote in unmatched_votes
+        ],
     }
+
+
+def add_video_links(brief, video_url):
+    """Add a link to the exact moment to every quote, motion and vote."""
+    items = [item for topic in brief["topics"] for item in topic["evidence"]]
+    for item in items + brief["motions"] + brief["unmatched_votes"]:
+        item["video_url"] = link_to_moment(video_url, item["seconds"])
 
 
 # =========================
@@ -1163,11 +1258,13 @@ def main():
         - segments.json: All time-based segments with speaker info
         - topics.json: Full topic analysis with metadata
         - llm_input.json: Filtered and formatted topics for LLM
+        - sections.json, sections.md: Complete transcript divided by votes
 
     Command line arguments:
         --file: Path to transcript file (required)
         --outdir, -o: Output directory (default: ./out)
         --corrections: YAML file with transcription corrections
+        --video-url: Video of the meeting; adds links to exact moments
     """
     parser = argparse.ArgumentParser()
     parser.add_argument("--file", 
@@ -1186,8 +1283,13 @@ def main():
                         help="YAML file with transcription corrections "
                              f"(default: {DEFAULT_CORRECTIONS_FILE.name})")
 
+    parser.add_argument("--video-url",
+                        help="Video of the meeting; adds links to exact moments")
+
     args = parser.parse_args()
 
+    if args.video_url and not args.video_url.startswith(("http://", "https://")):
+        parser.error("--video-url must start with http:// or https://")
     if not args.corrections.is_file():
         parser.error(f"{args.corrections} is not a valid file")
     if not args.file.is_file():
@@ -1204,6 +1306,21 @@ def main():
         parser.error(f"{args.file} contains no usable speech")
     meeting_minutes = _seconds_to_minutes(int(df["t"].max() - df["t"].min()))
 
+    print("Finding motions and votes...")
+    rows = df.to_dict("records")
+    motions, unmatched_votes = extract_motions(rows)
+
+    print("Dividing the meeting by votes...")
+    sections = build_sections(rows, motions)
+    link = partial(link_to_moment, args.video_url) if args.video_url else None
+    Path(args.outdir / "sections.json").write_text(
+        json.dumps(sections_to_json(sections, link), ensure_ascii=False, indent=2),
+        encoding="utf-8"
+    )
+    Path(args.outdir / "sections.md").write_text(
+        sections_to_markdown(sections, link), encoding="utf-8"
+    )
+
     print("Merging utterances...")
     df = merge_utterances(df)
 
@@ -1212,13 +1329,15 @@ def main():
 
     print("Lemmatizing + TF-IDF...")
     lemmatizer = Lemmatizer(MORPHODITA_MODEL)
-    X, vectorizer, lemma_maps = build_tfidf(segments, lemmatizer)
+    X, vectorizer = build_tfidf(segments, lemmatizer)
 
     print("Clustering...")
     labels = label_unclustered_runs(cluster_segments(X))
 
     print("Summarizing topics...")
-    topics = summarize_topics(segments, labels, lemma_maps, lemmatizer)
+    topics = summarize_topics(
+        segments, labels, X, vectorizer.get_feature_names_out(), lemmatizer
+    )
 
     print("\n=== TOPICS ===")
     for t in topics:
@@ -1235,8 +1354,12 @@ def main():
     llm_payload = build_llm_query_payload(
         topics,
         min_minutes=3.0,
-        meeting_minutes=meeting_minutes
+        meeting_minutes=meeting_minutes,
+        motions=motions,
+        unmatched_votes=unmatched_votes
     )
+    if args.video_url:
+        add_video_links(llm_payload, args.video_url)
 
     Path(args.outdir / "llm_input.json").write_text(
         json.dumps(llm_payload, ensure_ascii=False, indent=2),

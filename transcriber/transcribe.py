@@ -299,6 +299,35 @@ def _transcribe_mlx(audio_path: Path, whisper_model: str) -> list[TranscriptSegm
     return segments
 
 
+def _check_diarization_access(hf_token: str) -> None:
+    """Fail early if the token cannot download the diarization model.
+
+    Without this, a bad token shows up only after hours of transcription.
+    """
+
+    try:
+        from huggingface_hub import auth_check
+        from huggingface_hub.errors import RepositoryNotFoundError
+    except ImportError as exc:
+        raise RuntimeError(
+            "Speaker diarization dependencies are not installed. "
+            "Install the transcriber requirements."
+        ) from exc
+
+    print("▶ Checking access to the speaker diarization model...")
+    try:
+        auth_check(DIARIZATION_MODEL, token=hf_token)
+    except RepositoryNotFoundError as exc:  # also covers gated access
+        raise RuntimeError(
+            f"HF_TOKEN has no access to {DIARIZATION_MODEL}. Check that the token "
+            "is valid and accept the model's conditions at "
+            f"https://huggingface.co/{DIARIZATION_MODEL}"
+        ) from exc
+    except Exception as exc:
+        # The model may already be cached, so being offline is not fatal
+        print(f"⚠ Could not verify model access ({exc}). Continuing...", file=sys.stderr)
+
+
 def _load_diarization_pipeline(hf_token: str, device: str):
     """Load the current open-source pyannote pipeline on one device."""
 
@@ -612,6 +641,9 @@ def main() -> None:
         )
 
     try:
+        if not args.audio.exists():
+            raise FileNotFoundError(f"Audio file not found: {args.audio}")
+        _check_diarization_access(hf_token)
         transcribe_audio(
             audio_path=args.audio,
             output_path=args.output,

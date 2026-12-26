@@ -38,6 +38,8 @@ output/
 ├── transcript.txt       # Timestamped transcript with speakers
 ├── transcript.raw.json  # Raw speech recognition, reused by --diarize-only
 ├── topics.json          # Full topic analysis
+├── sections.md          # Whole debate on each voted item, for reading
+├── sections.json        # The same, for further processing
 ├── llm_input.json       # Deterministic article brief for LLM
 ├── llm_prompt.txt       # Structured LLM prompt
 └── jekyll_draft.md      # Jekyll page template
@@ -148,6 +150,21 @@ python analyzer/analyze_meeting_topics.py \
 Lines Whisper is known to invent during silence and immediate repeats of the same
 line are ignored. The transcript file itself is left unchanged.
 
+**Motions and votes**: a motion is read out before the vote, so its text alone does
+not mean it passed. The result comes only from the vote that follows and stays
+`nezjištěno` when the transcript is unclear. Check results against the official
+minutes before publishing.
+
+**Sections**: `sections.md` and `sections.json` divide the complete transcript by
+votes, so each section holds the whole debate on one item with its motions and votes.
+Votes on variants of one item stay together. Item numbers come from the transcript and
+are missing (`?`) when they were garbled. Parts without a vote are not divided further:
+they belong to the following vote, and everything after the last vote is one section.
+
+**Links to the video**: with `--video-url` (also accepted by `process_meeting.py`),
+every quote, motion and vote in `llm_input.json` links to its exact moment, and
+every section to its start.
+
 **Corrections for your town**: recurring speech-to-text mistakes are fixed using
 `analyzer/corrections/litovel.yaml`. For another town, create a similar file and
 pass it with `--corrections` (also accepted by `process_meeting.py`). Entries match
@@ -183,6 +200,8 @@ python article-generator/generate_meeting_article.py \
 * `meeting_overview`: total duration, number of included topics, longest topics, procedural share, discussion share, meeting character
 * `priority_topics`: the strongest topics for the article lead
 * `topics`: chronological topic entries with timing, speaker signals, keywords, summary hints and structured evidence
+* `motions`: motions read out at the meeting with their vote counts and result
+* `unmatched_votes`: votes for which no motion was recognized
 * `omitted_topics`: keywords and timing of topics that were too short or over the topic limit
 
 Example shape:
@@ -216,7 +235,8 @@ Example shape:
       "evidence": [
         {
           "text": "Nejdelší debata se vedla o rekonstrukci Olomoucké ulice...",
-          "time_range": "36.0–41.0 min",
+          "time": "0:38:12",
+          "seconds": 2292,
           "evidence_type": "explanation"
         }
       ]

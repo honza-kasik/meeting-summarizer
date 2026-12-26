@@ -101,7 +101,7 @@ class ArticleBriefGenerationTests(unittest.TestCase):
 
         brief = analyzer.build_llm_query_payload(topics, min_minutes=3.0, max_topics=3)
 
-        self.assertEqual(list(brief.keys()), ["meeting_overview", "priority_topics", "topics", "omitted_topics"])
+        self.assertEqual(list(brief.keys()), ["meeting_overview", "priority_topics", "topics", "omitted_topics", "motions", "unmatched_votes"])
         self.assertEqual([topic["order"] for topic in brief["topics"]], [1, 2, 3])
         self.assertEqual([topic["start_minute"] for topic in brief["topics"]], [5.0, 40.0, 80.0])
         self.assertEqual(

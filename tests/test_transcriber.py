@@ -297,6 +297,29 @@ class TranscriberTests(unittest.TestCase):
         with self.assertRaisesRegex(FileNotFoundError, "without --diarize-only"):
             transcriber._load_segments(Path("missing.raw.json"))
 
+    def test_token_without_model_access_fails_early(self):
+        class NotFound(Exception):
+            pass
+
+        hub = Mock()
+        errors = SimpleNamespace(RepositoryNotFoundError=NotFound)
+        modules = {"huggingface_hub": hub, "huggingface_hub.errors": errors}
+        with patch.dict(sys.modules, modules):
+            hub.auth_check.side_effect = NotFound()
+            with self.assertRaisesRegex(RuntimeError, "accept the model's conditions"):
+                transcriber._check_diarization_access("token")
+            hub.auth_check.side_effect = OSError("offline")
+            transcriber._check_diarization_access("token")
+
+    def test_missing_packages_are_reported_before_the_pipeline_starts(self):
+        with patch.object(
+            process_meeting, "_is_installed", side_effect=lambda m: m != "mlx_whisper"
+        ):
+            with self.assertRaisesRegex(RuntimeError, "mlx_whisper"):
+                process_meeting.check_dependencies("mlx", False, False, False)
+            process_meeting.check_dependencies("mlx", True, False, False)
+            process_meeting.check_dependencies("mlx", False, False, True)
+
     def test_pipeline_scripts_do_not_depend_on_working_directory(self):
         self.assertTrue(process_meeting.TRANSCRIBER_SCRIPT.is_absolute())
         self.assertTrue(process_meeting.TRANSCRIBER_SCRIPT.exists())

@@ -10,6 +10,7 @@ This is the main entry point for processing meeting recordings.
 """
 
 import argparse
+import importlib.util
 import subprocess
 import sys
 from pathlib import Path
@@ -28,6 +29,56 @@ ARTICLE_GENERATOR_SCRIPT = REPO_ROOT / "article-generator/generate_meeting_artic
 
 # Default output directory
 DEFAULT_OUTPUT_DIR = Path("output")
+
+
+# Packages each step imports, checked before hours of transcription start
+ANALYSIS_MODULES = ("hdbscan", "pandas", "sklearn", "tqdm", "ufal.morphodita", "yaml")
+DIARIZATION_MODULES = ("torch", "pyannote.audio")
+BACKEND_MODULES = {
+    "faster-whisper": ("faster_whisper",),
+    "mlx": ("mlx_whisper", "faster_whisper"),
+    "auto": ("faster_whisper",),
+}
+
+
+# =========================
+# PREFLIGHT CHECKS
+# =========================
+
+
+def _is_installed(module):
+    try:
+        return importlib.util.find_spec(module) is not None
+    except ModuleNotFoundError:
+        return False
+
+
+def check_dependencies(backend, skip_transcription, skip_analysis, diarize_only):
+    """
+    Check that every package needed by the requested steps is installed.
+
+    Raises:
+        RuntimeError: If any package is missing, with advice on how to fix it
+    """
+    modules = ["yaml"]
+    if not skip_transcription:
+        modules += DIARIZATION_MODULES
+        if not diarize_only:
+            modules += BACKEND_MODULES[backend]
+    if not skip_analysis:
+        modules += ANALYSIS_MODULES
+
+    missing = sorted({module for module in modules if not _is_installed(module)})
+    if not missing:
+        return
+
+    message = f"Missing Python packages: {', '.join(missing)} (using {sys.executable})."
+    venv_python = REPO_ROOT / "venv/bin/python"
+    if venv_python.exists() and Path(sys.prefix).resolve() != (REPO_ROOT / "venv").resolve():
+        message += f"\n   Run the same command with {venv_python} instead."
+    else:
+        message += "\n   Install them with ./setup_env.sh."
+    raise RuntimeError(message)
 
 
 # =========================
@@ -140,7 +191,7 @@ def run_transcription(
     return transcript_file
 
 
-def run_analysis(transcript_file, output_dir, corrections=None):
+def run_analysis(transcript_file, output_dir, corrections=None, video_url=None):
     """
     Run analysis step.
 
@@ -148,6 +199,7 @@ def run_analysis(transcript_file, output_dir, corrections=None):
         transcript_file: Path to transcript file
         output_dir: Output directory path
         corrections: Transcription corrections YAML (default: analyzer's own)
+        video_url: Video of the meeting, for links to exact moments
 
     Returns:
         Path: Path to generated llm_input.json file
@@ -174,6 +226,8 @@ def run_analysis(transcript_file, output_dir, corrections=None):
     ]
     if corrections:
         cmd += ["--corrections", str(corrections)]
+    if video_url:
+        cmd += ["--video-url", video_url]
 
     result = subprocess.run(cmd, check=False)
     if result.returncode != 0:
@@ -268,6 +322,7 @@ def process_meeting(
     mps_fallback="cpu",
     corrections=None,
     diarize_only=False,
+    video_url=None,
 ):
     """
     Run complete meeting processing pipeline.
@@ -288,6 +343,7 @@ def process_meeting(
         mps_fallback: Retry MPS diarization on CPU or fail
         corrections: Transcription corrections YAML (default: analyzer's own)
         diarize_only: Reuse saved speech recognition, redo only speakers
+        video_url: Video of the meeting, for links to exact moments
 
     Returns:
         dict: Paths to all generated files
@@ -311,6 +367,8 @@ def process_meeting(
 
     if meeting_number < 1:
         raise ValueError(f"Meeting number must be positive: {meeting_number}")
+
+    check_dependencies(backend, skip_transcription, skip_analysis, diarize_only)
 
     # Create output directory
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -357,6 +415,7 @@ def process_meeting(
             transcript_file=transcript_file,
             output_dir=output_dir,
             corrections=corrections,
+            video_url=video_url,
         )
     results["llm_input"] = str(llm_input_file)
 
@@ -407,6 +466,7 @@ def main():
         --diarization-device: pyannote device (default: cpu)
         --mps-fallback: Retry failed MPS diarization on CPU (default: cpu)
         --corrections: Transcription corrections YAML (default: Litovel)
+        --video-url: Video of the meeting; adds links to exact moments
         --layout: Jekyll layout (default: meeting)
         --diarize-only: Redo only speaker identification
         --skip-transcription: Skip transcription step
@@ -464,6 +524,7 @@ Pipeline:
 Output files:
   - transcript.txt: Timestamped transcript with speaker labels
   - topics.json: Full topic analysis with metadata
+  - sections.json, sections.md: Complete transcript divided by votes
   - llm_input.json: Filtered topics for LLM
   - llm_prompt.txt: Structured prompt for LLM
   - jekyll_draft.md: Jekyll page template
@@ -549,6 +610,11 @@ Time estimates (2 hour audio on CPU):
     )
 
     parser.add_argument(
+        "--video-url",
+        help="Video of the meeting; adds links to exact moments to llm_input.json",
+    )
+
+    parser.add_argument(
         "--layout",
         type=str,
         default="meeting",
@@ -602,6 +668,7 @@ Time estimates (2 hour audio on CPU):
             mps_fallback=args.mps_fallback,
             corrections=args.corrections,
             diarize_only=args.diarize_only,
+            video_url=args.video_url,
             layout=args.layout,
             skip_transcription=args.skip_transcription,
             skip_analysis=args.skip_analysis,

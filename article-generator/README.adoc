@@ -281,7 +281,7 @@ The article generator now expects a deterministic article brief instead of just 
 * `segments_count`
 * `discussion_intensity`
 * `topic_summary_hint`
-* `evidence` objects with `text`, `time_range`, `start_minute`, `end_minute`, `evidence_type`
+* `evidence` objects with `text`, `time`, `seconds`, `evidence_type` and optionally `video_url`
 
 Example:
 
@@ -312,7 +312,8 @@ Example:
       "evidence": [
         {
           "text": "Nejdelší debata se vedla o rekonstrukci Olomoucké ulice...",
-          "time_range": "36.0–41.0 min",
+          "time": "0:38:12",
+          "seconds": 2292,
           "evidence_type": "explanation"
         }
       ]
