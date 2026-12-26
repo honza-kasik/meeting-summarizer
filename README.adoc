@@ -36,7 +36,10 @@ Output in `output/`:
 ----
 output/
 ├── transcript.txt       # Timestamped transcript with speakers
+├── transcript.raw.json  # Raw speech recognition, reused by --diarize-only
 ├── topics.json          # Full topic analysis
+├── sections.md          # Whole debate on each voted item, for reading
+├── sections.json        # The same, for further processing
 ├── llm_input.json       # Deterministic article brief for LLM
 ├── llm_prompt.txt       # Structured LLM prompt
 └── jekyll_draft.md      # Jekyll page template
@@ -91,7 +94,11 @@ Our approach:
 
 Converts audio to timestamped text with speaker labels.
 
-**Technologies**: Whisper (transcription) + pyannote.audio (speaker diarization)
+The transcript is checkpointed immediately after speech recognition with
+`UNKNOWN` speakers, then updated in place when speaker diarization completes.
+
+**Technologies**: faster-whisper or Apple MLX Whisper (transcription) +
+pyannote.audio (speaker diarization)
 
 **Usage**:
 [source,bash]
@@ -99,6 +106,18 @@ Converts audio to timestamped text with speaker labels.
 python transcriber/transcribe.py \
   --audio input/meeting.opus \
   --output output/transcript.txt
+----
+
+Apple Silicon variant:
+
+[source,bash]
+----
+python transcriber/transcribe.py \
+  --audio input/meeting.m4a \
+  --output output/transcript.txt \
+  --backend mlx \
+  --model large-v3 \
+  --diarization-device mps
 ----
 
 **Documentation**: link:transcriber/README.adoc[]
@@ -127,6 +146,29 @@ python analyzer/analyze_meeting_topics.py \
   --file output/transcript.txt \
   --outdir output/
 ----
+
+Lines Whisper is known to invent during silence and immediate repeats of the same
+line are ignored. The transcript file itself is left unchanged.
+
+**Motions and votes**: a motion is read out before the vote, so its text alone does
+not mean it passed. The result comes only from the vote that follows and stays
+`nezjištěno` when the transcript is unclear. Check results against the official
+minutes before publishing.
+
+**Sections**: `sections.md` and `sections.json` divide the complete transcript by
+votes, so each section holds the whole debate on one item with its motions and votes.
+Votes on variants of one item stay together. Item numbers come from the transcript and
+are missing (`?`) when they were garbled. Parts without a vote are not divided further:
+they belong to the following vote, and everything after the last vote is one section.
+
+**Links to the video**: with `--video-url` (also accepted by `process_meeting.py`),
+every quote, motion and vote in `llm_input.json` links to its exact moment, and
+every section to its start.
+
+**Corrections for your town**: recurring speech-to-text mistakes are fixed using
+`analyzer/corrections/litovel.yaml`. For another town, create a similar file and
+pass it with `--corrections` (also accepted by `process_meeting.py`). Entries match
+whole words only, so list each inflected form separately.
 
 **Documentation**: See `analyzer/analyze_meeting_topics.py` docstrings
 
@@ -158,6 +200,9 @@ python article-generator/generate_meeting_article.py \
 * `meeting_overview`: total duration, number of included topics, longest topics, procedural share, discussion share, meeting character
 * `priority_topics`: the strongest topics for the article lead
 * `topics`: chronological topic entries with timing, speaker signals, keywords, summary hints and structured evidence
+* `motions`: motions read out at the meeting with their vote counts and result
+* `unmatched_votes`: votes for which no motion was recognized
+* `omitted_topics`: keywords and timing of topics that were too short or over the topic limit
 
 Example shape:
 
@@ -190,7 +235,8 @@ Example shape:
       "evidence": [
         {
           "text": "Nejdelší debata se vedla o rekonstrukci Olomoucké ulice...",
-          "time_range": "36.0–41.0 min",
+          "time": "0:38:12",
+          "seconds": 2292,
           "evidence_type": "explanation"
         }
       ]
@@ -252,13 +298,14 @@ pip install -r requirements.txt
 pip install -r requirements-article-generator.txt  # Minimal (~10MB)
 pip install -r requirements-analyzer.txt           # NLP (~500MB)
 pip install -r requirements-transcriber.txt        # Full ML (~2GB)
+pip install -r requirements-transcriber-apple.txt  # Apple Silicon MLX/MPS
 ----
 
 4. Get HuggingFace token (for transcriber):
 +
 * Create account at https://huggingface.co
 * Get token at https://huggingface.co/settings/tokens
-* Accept pyannote license at https://huggingface.co/pyannote/speaker-diarization
+* Accept the pyannote model conditions at https://huggingface.co/pyannote/speaker-diarization-community-1
 
 5. Set environment variable:
 +
@@ -292,6 +339,15 @@ python process_meeting.py \
   -d 2025-01-15 \
   -n 23 \
   --device cuda
+
+# Use Apple Silicon Metal/MPS acceleration
+python process_meeting.py \
+  -i input/meeting.m4a \
+  -d 2025-01-15 \
+  -n 23 \
+  --backend mlx \
+  --model large-v3 \
+  --diarization-device mps
 
 # Use larger model for better accuracy
 python process_meeting.py \
@@ -515,6 +571,13 @@ Restart from the last completed step:
 
 [source,bash]
 ----
+# If speech recognition completed but speaker identification failed
+python process_meeting.py \
+  -i input/meeting.opus \
+  -d 2025-01-15 \
+  -n 23 \
+  --diarize-only
+
 # If transcription completed but analysis failed
 python process_meeting.py \
   -i input/meeting.opus \

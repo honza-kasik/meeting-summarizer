@@ -1,0 +1,7 @@
+# Apple Silicon transcription variant (MLX/Metal + pyannote MPS)
+# Install only on a native arm64 macOS host:
+#   pip install -r requirements-transcriber-apple.txt
+
+-r requirements-transcriber.txt
+
+mlx-whisper>=0.4.3,<0.5; platform_system == "Darwin" and platform_machine == "arm64"

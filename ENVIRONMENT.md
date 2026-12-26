@@ -97,12 +97,46 @@ source venv/bin/activate
 pip install -r requirements-transcriber.txt
 ```
 
+#### Apple Silicon Transcriber
+
+Run this from a native arm64 terminal on an M1 or newer Mac:
+
+```bash
+python3.12 -m venv venv
+source venv/bin/activate
+pip install -r requirements-transcriber-apple.txt
+```
+
+Then select MLX and MPS explicitly:
+
+```bash
+python transcriber/transcribe.py \
+  --audio input/meeting.m4a \
+  --output output/transcript.txt \
+  --backend mlx \
+  --model large-v3 \
+  --diarization-device mps \
+  --mps-fallback cpu
+```
+
+Whisper runs through MLX/Metal. Pyannote uses MPS and retries on CPU when
+`--mps-fallback cpu` is selected.
+
+The CLI automatically exposes Homebrew's shared FFmpeg libraries to TorchCodec.
+When importing the transcriber from another Python application, set this before
+starting Python:
+
+```bash
+export DYLD_FALLBACK_LIBRARY_PATH="$(brew --prefix ffmpeg)/lib"
+```
+
 ## Requirements Files Explained
 
 | File | Size | Components | Use Case |
 |------|------|------------|----------|
 | `requirements.txt` | ~2GB | All | Full pipeline |
 | `requirements-transcriber.txt` | ~2GB | Whisper + PyTorch | Audio transcription |
+| `requirements-transcriber-apple.txt` | ~2GB+ | MLX Whisper + PyTorch | Apple Silicon transcription |
 | `requirements-analyzer.txt` | ~500MB | scikit-learn + HDBSCAN | Topic analysis |
 | `requirements-article-generator.txt` | <10MB | PyYAML only | Article generation |
 | `requirements-core.txt` | <10MB | Base utilities | (auto-included) |
@@ -254,7 +288,8 @@ export HF_TOKEN="your_token_here"
 
 Get your token at: https://huggingface.co/settings/tokens
 
-Also accept the pyannote license: https://huggingface.co/pyannote/speaker-diarization
+Also accept the pyannote model conditions:
+https://huggingface.co/pyannote/speaker-diarization-community-1
 
 ### Optional
 

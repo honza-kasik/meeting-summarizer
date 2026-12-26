@@ -9,9 +9,9 @@ RUN apt-get update && apt-get install -y \
 
 RUN pip install --upgrade pip
 
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+COPY requirements-core.txt requirements-transcriber.txt ./
+RUN pip install --no-cache-dir -r requirements-transcriber.txt
 
-COPY transcribe.py .
+COPY transcriber/transcribe.py .
 
 CMD ["python", "transcribe.py"]

@@ -79,13 +79,15 @@ echo ""
 # Ask which components to install
 echo "Which components do you need?"
 echo ""
-echo "1) Full pipeline (all components) - ~2GB download"
-echo "2) Transcriber only - ~2GB download"
-echo "3) Analyzer only - ~500MB download"
-echo "4) Article generator only - <10MB download"
-echo "5) Custom selection"
+echo "1) Full pipeline (portable transcriber)"
+echo "2) Full pipeline (Apple Silicon optimized)"
+echo "3) Transcriber only (portable CPU/CUDA)"
+echo "4) Transcriber only (Apple Silicon MLX/MPS)"
+echo "5) Analyzer only"
+echo "6) Article generator only"
+echo "7) Custom selection"
 echo ""
-read -p "Enter choice [1-5]: " CHOICE
+read -p "Enter choice [1-7]: " CHOICE
 
 case $CHOICE in
     1)
@@ -93,25 +95,51 @@ case $CHOICE in
         pip install -r requirements.txt
         ;;
     2)
+        if [ "$(uname -s)" != "Darwin" ] || [ "$(uname -m)" != "arm64" ]; then
+            echo -e "${RED}Apple Silicon setup requires native arm64 macOS${NC}"
+            exit 1
+        fi
+        echo "Installing full pipeline with Apple Silicon support..."
+        pip install -r requirements.txt -r requirements-transcriber-apple.txt
+        ;;
+    3)
         echo "Installing transcriber..."
         pip install -r requirements-transcriber.txt
         ;;
-    3)
+    4)
+        if [ "$(uname -s)" != "Darwin" ] || [ "$(uname -m)" != "arm64" ]; then
+            echo -e "${RED}Apple Silicon setup requires native arm64 macOS${NC}"
+            exit 1
+        fi
+        echo "Installing Apple Silicon transcriber..."
+        pip install -r requirements-transcriber-apple.txt
+        ;;
+    5)
         echo "Installing analyzer..."
         pip install -r requirements-analyzer.txt
         ;;
-    4)
+    6)
         echo "Installing article generator..."
         pip install -r requirements-article-generator.txt
         ;;
-    5)
+    7)
         echo "Select components to install:"
         INSTALL_FILES=""
 
         read -p "Install transcriber? (y/N) " -n 1 -r
         echo
         if [[ $REPLY =~ ^[Yy]$ ]]; then
-            INSTALL_FILES="$INSTALL_FILES -r requirements-transcriber.txt"
+            read -p "Use Apple Silicon MLX/MPS support? (y/N) " -n 1 -r
+            echo
+            if [[ $REPLY =~ ^[Yy]$ ]]; then
+                if [ "$(uname -s)" != "Darwin" ] || [ "$(uname -m)" != "arm64" ]; then
+                    echo -e "${RED}Apple Silicon setup requires native arm64 macOS${NC}"
+                    exit 1
+                fi
+                INSTALL_FILES="$INSTALL_FILES -r requirements-transcriber-apple.txt"
+            else
+                INSTALL_FILES="$INSTALL_FILES -r requirements-transcriber.txt"
+            fi
         fi
 
         read -p "Install analyzer? (y/N) " -n 1 -r

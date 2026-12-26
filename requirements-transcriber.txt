@@ -1,5 +1,5 @@
 # Transcriber dependencies (heavy ML components)
-# Works with Python 3.10-3.12
+# Portable backend. Works with Python 3.10-3.12.
 # Install: pip install -r requirements-transcriber.txt
 
 -r requirements-core.txt
@@ -8,15 +8,14 @@
 faster-whisper>=1.0.0,<2.0
 onnxruntime>=1.17.0,<2.0
 
-# === PyTorch ===
+# === PyTorch / speaker diarization ===
 # Note: For GPU support, install torch with CUDA manually:
-# pip install torch torchaudio --index-url https://download.pytorch.org/whl/cu118
-torch>=2.2.0,<2.5
-torchaudio>=2.2.0,<2.5
-
-# === Speaker Diarization ===
-pyannote.audio>=3.1.0,<4.0
+# pip install torch torchaudio --index-url https://download.pytorch.org/whl/cu128
+torch>=2.8.0,<3.0
+torchaudio>=2.8.0,<3.0
+torchcodec>=0.7.0,<1.0
+pyannote.audio>=4.0.7,<5.0
 
 # === HuggingFace ===
-huggingface_hub>=0.20.0,<1.0
+huggingface_hub>=0.28.1,<2.0
 tokenizers>=0.15.0,<1.0
